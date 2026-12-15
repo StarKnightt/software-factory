@@ -191,6 +191,15 @@ describe("CODEOWNERS matcher", () => {
     );
   });
 
+  it("returns a boolean for very deep paths instead of overflowing the stack", () => {
+    const deep = Array.from({ length: 50_000 }, () => "a").join("/");
+    expect(owns("z", deep)).toBe(false);
+    expect(owns("*.js", deep)).toBe(false);
+    expect(owns("docs/", deep)).toBe(false);
+    expect(owns("a", deep)).toBe(true);
+    expect(owns("**/a/**", deep)).toBe(true);
+  });
+
   it("matches pathological patterns and paths in bounded time", () => {
     // Many `**` steps and star-heavy segments over a deep path that never matches the tail.
     const pattern = `${Array.from({ length: 40 }, () => "**/a*a*a*a*").join("/")}/c`;

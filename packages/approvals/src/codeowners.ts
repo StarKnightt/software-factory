@@ -122,28 +122,31 @@ function matchSegment(tokens: readonly Token[], text: string): boolean {
   return t === tokens.length;
 }
 
-/** Matches a compiled pattern against path segments with a memo over (step, segment). */
+/**
+ * Matches a compiled pattern against path segments. `next[p]` says whether steps `p..` match the
+ * segments after `s`; `cur[p]` the same from `s`. Filled bottom-up from the end of the path, so
+ * it uses two rows of memory and no recursion: a path with tens of thousands of segments can't
+ * overflow the stack.
+ */
 function matchSteps(steps: readonly Step[], path: readonly string[]): boolean {
-  const width = path.length + 1;
-  const memo = new Int8Array((steps.length + 1) * width);
-  const go = (p: number, s: number): boolean => {
-    if (p === steps.length) return s === path.length;
-    const at = p * width + s;
-    if (memo[at] !== 0) return memo[at] === 1;
-    const step = steps[p] as Step;
-    let result: boolean;
-    if (step.kind === "segment") {
-      result = s < path.length && matchSegment(step.tokens, path[s] as string) && go(p + 1, s + 1);
-    } else {
-      // Take one more segment, or (once the minimum is met) move on to the next step.
-      result =
-        (step.min === 0 && go(p + 1, s)) ||
-        (s < path.length && (step.min === 0 ? go(p, s + 1) : go(p + 1, s + 1) || go(p, s + 1)));
+  const n = steps.length;
+  let next = new Uint8Array(n + 1);
+  let cur = new Uint8Array(n + 1);
+  for (let s = path.length; s >= 0; s--) {
+    const more = s < path.length;
+    cur[n] = more ? 0 : 1;
+    for (let p = n - 1; p >= 0; p--) {
+      const step = steps[p] as Step;
+      let ok: boolean;
+      if (step.kind === "segment")
+        ok = more && next[p + 1] === 1 && matchSegment(step.tokens, path[s] as string);
+      else if (step.min === 0) ok = cur[p + 1] === 1 || (more && next[p] === 1);
+      else ok = more && (next[p + 1] === 1 || next[p] === 1);
+      cur[p] = ok ? 1 : 0;
     }
-    memo[at] = result ? 1 : -1;
-    return result;
-  };
-  return go(0, 0);
+    [next, cur] = [cur, next];
+  }
+  return next[0] === 1;
 }
 
 function matcherOf(steps: readonly Step[]): PathMatcher {
