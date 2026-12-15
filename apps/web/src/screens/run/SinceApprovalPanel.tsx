@@ -8,6 +8,7 @@ import { DiffView, Hash, Section } from "../../components/bits.tsx";
 import { toast } from "../../components/ui/toaster.tsx";
 import { plural } from "../../lib/format.ts";
 import { short } from "../../model/events.ts";
+import { safeHref } from "../../model/links.ts";
 import {
   type FileDelta,
   type Recheck,
@@ -212,9 +213,9 @@ export function SinceApprovalPanel({
 
         {(since.compareUrl || since.command) && (
           <div className="sf-since__compare">
-            {since.compareUrl && (
+            {safeHref(since.compareUrl) && (
               <p>
-                <a href={since.compareUrl} target="_blank" rel="noreferrer">
+                <a href={safeHref(since.compareUrl)} target="_blank" rel="noreferrer">
                   Compare the two heads on GitHub
                 </a>
                 {since.compareIncludesBase && (
