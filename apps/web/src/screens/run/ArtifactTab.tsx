@@ -170,12 +170,13 @@ function PullRequest({ run }: { run: RunDetail }) {
         }
       : undefined);
   const title = a.pr ? `Pull request #${a.pr.number}` : (a.label ?? "Pull request");
+  const href = safeHref(a.pr?.url) ?? safeHref(a.url);
   return (
     <Section
       title={title}
       aside={
-        safeHref(a.pr?.url || a.url) ? (
-          <a href={safeHref(a.pr?.url || a.url)} target="_blank" rel="noreferrer">
+        href ? (
+          <a href={href} target="_blank" rel="noreferrer">
             Open on GitHub
           </a>
         ) : undefined

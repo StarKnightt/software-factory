@@ -5,9 +5,16 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { RunFailureHero } from "../src/components/agent/RunFailureHero.tsx";
 import { RunPhaseNote } from "../src/components/agent/RunPhase.tsx";
+import { ALL_ACTIONS } from "../src/data/client.ts";
+import { toRunDetail } from "../src/data/contract-map.ts";
+import { createDemoBackend } from "../src/data/demo/backend.ts";
+import { OWNER } from "../src/data/demo/scenarios.ts";
+import { diagnoseRun, type RunFailureDiagnosis } from "../src/model/failure.ts";
 import { safeHref } from "../src/model/links.ts";
 import type { RunPhase } from "../src/model/phase.ts";
+import type { RunDetail } from "../src/model/types.ts";
 import { EvidenceLinks } from "../src/screens/run/GatesTab.tsx";
 import { NOW } from "./helpers.ts";
 
@@ -33,6 +40,10 @@ describe("safeHref", () => {
       "vbscript:msgbox(1)",
       "file:///etc/passwd",
       "https://user:pass@github.com/acme/web",
+      // No `//` authority: `new URL` would invent a host from the path.
+      "https:foo/bar",
+      "https:/foo/bar",
+      "http:evil.example.test",
       "/runs/r_1",
       "not a url",
       "",
@@ -70,5 +81,46 @@ describe("external links in the run screens", () => {
     expect(out).not.toContain("data:text/html");
     expect(out).not.toContain("<a ");
     expect(out).toContain("The revert pull request");
+  });
+});
+
+describe("the failure hero's revert link", () => {
+  const rollingBack = (): RunDetail => {
+    const d = createDemoBackend({ now: () => NOW }).detail("r_a13", OWNER);
+    if (!d) throw new Error("no run r_a13");
+    return toRunDetail(d);
+  };
+
+  it("offers no revert link when the revert URL is a script URL", () => {
+    const run = rollingBack();
+    if (!run.revert) throw new Error("expected a revert");
+    run.revert = { ...run.revert, url: "javascript:alert(document.cookie)" };
+    const diagnosis = diagnoseRun(run, ALL_ACTIONS);
+    expect(diagnosis?.kind).toBe("rolling_back");
+    const actions = [diagnosis?.primaryAction, ...(diagnosis?.secondaryActions ?? [])];
+    expect(actions.some((a) => a?.id === "revert_pr")).toBe(false);
+  });
+
+  it("never renders an unsafe action href, even if one reaches the hero", () => {
+    const diagnosis: RunFailureDiagnosis = {
+      kind: "rolling_back",
+      tone: "waiting",
+      headline: "Rolling back",
+      summary: "The change is being reverted.",
+      nextStep: "Review the revert pull request.",
+      checks: [],
+      confirmedCount: 0,
+      ruledOutCount: 0,
+      primaryAction: {
+        id: "revert_pr",
+        label: "Review revert PR",
+        hint: "Open the revert pull request.",
+        href: "data:text/html,<script>alert(1)</script>",
+      },
+      secondaryActions: [],
+    };
+    const out = html(createElement(RunFailureHero, { diagnosis, onAction: () => {} }));
+    expect(out).not.toContain("data:text/html");
+    expect(out).not.toContain('data-recovery-action="revert_pr"');
   });
 });
