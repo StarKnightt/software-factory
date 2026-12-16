@@ -182,4 +182,14 @@ it("covers a branch with a restriction glob only when Bitbucket certainly applie
   expect(globCovers("*", "factory/run/build", true)).toBe(true);
   expect(globCovers("factory/*", "factory/run/build", true)).toBe(true);
   expect(globCovers("release/*", "factory/run/build", true)).toBe(false);
+  expect(globCovers("factory/***", "factory/run/build")).toBe(true);
+  expect(globCovers("factory/*/", "factory/run/")).toBe(true);
+  expect(globCovers("factory/*/", "factory/run")).toBe(false);
+  // Many wildcards stay linear in the pattern and branch, with no regex backtracking.
+  const slow = `factory/${"a".repeat(2000)}/${"a".repeat(2000)}`;
+  const started = performance.now();
+  expect(globCovers(`factory/${"*a".repeat(40)}*z`, slow, true)).toBe(false);
+  expect(globCovers(`factory/${"**a".repeat(40)}**z`, slow)).toBe(false);
+  expect(globCovers(`factory/${"*a".repeat(40)}*`, slow, true)).toBe(true);
+  expect(performance.now() - started).toBeLessThan(1000);
 });

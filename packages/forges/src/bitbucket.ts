@@ -41,16 +41,27 @@ export function bitbucketIdentity(value: unknown): ForgeIdentity {
 /** Whether a branch-restriction glob covers `branch`: `*` within a segment, `**` across them. */
 export function globCovers(pattern: string, branch: string, loose = false) {
   if (!pattern) return false;
-  const source = pattern
-    .split("**")
-    .map((part) =>
-      part
-        .split("*")
-        .map((literal) => literal.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-        .join(loose ? ".*" : "[^/]*"),
-    )
-    .join(".*");
-  return new RegExp(`^${source}$`).test(branch);
+  // Track which branch offsets the pattern so far can end at, so the work stays bounded by
+  // pattern length times branch length whatever the wildcards (a regex would backtrack).
+  let reach = new Array<boolean>(branch.length + 1).fill(false);
+  reach[0] = true;
+  for (let p = 0; p < pattern.length; p++) {
+    const next = new Array<boolean>(branch.length + 1).fill(false);
+    if (pattern[p] === "*") {
+      const any = loose || pattern[p + 1] === "*";
+      if (pattern[p + 1] === "*") p++;
+      for (let i = 0, open = false; i <= branch.length; i++) {
+        if (reach[i]) open = true;
+        next[i] = open;
+        if (!any && branch[i] === "/") open = false;
+      }
+    } else {
+      for (let i = 0; i < branch.length; i++)
+        next[i + 1] = reach[i] === true && branch[i] === pattern[p];
+    }
+    reach = next;
+  }
+  return reach[branch.length] === true;
 }
 function html(item: JsonObject) {
   return str(object(object(item.links).html).href);
