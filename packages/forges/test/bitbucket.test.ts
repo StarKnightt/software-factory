@@ -178,4 +178,8 @@ it("covers a branch with a restriction glob only when Bitbucket certainly applie
   // Regex metacharacters in a pattern are literal.
   expect(globCovers("factory.run/**", "factoryXrun/build")).toBe(false);
   expect(globCovers("fix(1)/*", "fix(1)/a")).toBe(true);
+  // The loose reading lets `*` cross segments, so a grant is never dropped for an unclear rule.
+  expect(globCovers("*", "factory/run/build", true)).toBe(true);
+  expect(globCovers("factory/*", "factory/run/build", true)).toBe(true);
+  expect(globCovers("release/*", "factory/run/build", true)).toBe(false);
 });

@@ -68,6 +68,7 @@ it("requires Bitbucket durable fencing and the fresh source SHA before an approv
     glob("push", "factory/**", { users: [bitbucketUser] }),
     glob("force", "factory/**"),
     glob("delete", "factory/**"),
+    glob("restrict_merges", "factory/**", { users: [bitbucketUser] }),
   ];
   let restrictions: Record<string, unknown>[] = fence;
   const fake = await fakeForge(async (req, res) => {
@@ -128,21 +129,40 @@ it("requires Bitbucket durable fencing and the fresh source SHA before an approv
     expect(writes).toBe(0);
     target = base;
     // The permit attests a durable fence, but the effector checks the source branch's own rules:
-    // a merge is refused unless only the bot can push and force pushes and deletes are blocked.
+    // a merge is refused unless only the bot can push or merge into it and force pushes and
+    // deletes are blocked.
     const someoneElse = { uuid: "{eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee}", nickname: "dev" };
-    const [push, force, remove] = fence;
+    const [push, force, remove, merges] = fence;
     for (const unfenced of [
       [],
-      [force, remove],
-      [push, force],
-      [push, remove],
-      [push, glob("push", "factory/*/build", { users: [someoneElse] }), force, remove],
+      [force, remove, merges],
+      [push, force, merges],
+      [push, remove, merges],
+      [push, force, remove],
+      [...fence, glob("push", "factory/*/build", { users: [someoneElse] })],
+      // A grant is counted even where the rule's coverage is unclear.
+      [...fence, glob("push", "*", { users: [someoneElse] })],
+      [
+        ...fence,
+        glob("push", "factory/**", { branch_match_kind: "branching_model", users: [someoneElse] }),
+      ],
+      [...fence, glob("restrict_merges", "factory/**", { users: [someoneElse] })],
       [
         glob("push", "factory/**", { users: [bitbucketUser], groups: [{ slug: "devs" }] }),
         force,
         remove,
+        merges,
       ],
-      [glob("push", "factory/*", { users: [bitbucketUser] }), force, remove],
+      [
+        glob("push", "factory/**", {
+          users: [bitbucketUser],
+          pipelines_source_branches: ["main"],
+        }),
+        force,
+        remove,
+        merges,
+      ],
+      [glob("push", "factory/*", { users: [bitbucketUser] }), force, remove, merges],
       [
         glob("push", "factory/**", {
           branch_match_kind: "branching_model",
@@ -150,6 +170,7 @@ it("requires Bitbucket durable fencing and the fresh source SHA before an approv
         }),
         force,
         remove,
+        merges,
       ],
     ]) {
       restrictions = unfenced as Record<string, unknown>[];
@@ -159,7 +180,8 @@ it("requires Bitbucket durable fencing and the fresh source SHA before an approv
     restrictions = [
       ...fence,
       glob("push", "release/*", { users: [someoneElse] }),
-      glob("restrict_merges", "factory/**", { users: [someoneElse] }),
+      glob("restrict_merges", "release/**", { users: [someoneElse] }),
+      glob("require_approvals_to_merge", "factory/**", { users: [someoneElse] }),
     ];
     expect(await merge.apply(effect, signal)).toMatchObject({
       ok: true,

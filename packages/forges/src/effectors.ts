@@ -268,11 +268,11 @@ export function createForgeEffectors(
         return failed("head_moved", "The source branch moved before merge");
       if (branches.base !== base) return failed("base_moved", "The destination moved before merge");
       // Bitbucket can't pin the merged commit, so verify the fence the permit attests to: only the
-      // factory can push to the source, and nobody can force-push or delete it.
+      // factory can push or merge into the source, and nobody can force-push or delete it.
       if (kind === "bitbucket" && !fencedToBot(await client.readSourceFence?.(headRef, signal)))
         return failed(
           "merge_policy",
-          "The source branch's restrictions don't limit pushes to the factory bot or block force pushes and deletes",
+          "The source branch's restrictions don't limit pushes and merges to the factory bot or block force pushes and deletes",
         );
       try {
         const receipt = await client.merge(current, signal);

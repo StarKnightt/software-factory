@@ -39,7 +39,7 @@ export function bitbucketIdentity(value: unknown): ForgeIdentity {
   };
 }
 /** Whether a branch-restriction glob covers `branch`: `*` within a segment, `**` across them. */
-export function globCovers(pattern: string, branch: string) {
+export function globCovers(pattern: string, branch: string, loose = false) {
   if (!pattern) return false;
   const source = pattern
     .split("**")
@@ -47,7 +47,7 @@ export function globCovers(pattern: string, branch: string) {
       part
         .split("*")
         .map((literal) => literal.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-        .join("[^/]*"),
+        .join(loose ? ".*" : "[^/]*"),
     )
     .join(".*");
   return new RegExp(`^${source}$`).test(branch);
@@ -183,24 +183,42 @@ export function createBitbucketClient(options: ForgeConnection & { workspaceId: 
   /**
    * Who may change the source branch, from the repository's branch restrictions. Bitbucket Cloud
    * cannot pin the merged commit, so a merge is only safe when nobody but the factory can move
-   * the source between the last read and the merge. A restriction counts only when its glob
-   * certainly covers the branch (`*` stays within one path segment, `**` crosses them), and the
-   * same kind combines as a union, so any listed group or other user can write.
+   * the source between the last read and the merge, by a push or by merging a pull request into it.
+   * Evidence and grants are read in opposite directions, so an unclear rule always fails closed:
+   * a restriction counts as evidence only when its glob certainly covers the branch (`*` stays
+   * within one path segment, `**` crosses them), while every rule that might cover it, including
+   * branching-model rules, adds its users to the possible writers. Any group or pipeline exemption
+   * on such a rule leaves the writers unknown.
    */
   async function readSourceFence(ref: string, signal?: AbortSignal): Promise<SourceFence> {
     const name = str(ref);
-    const matching = (await api.pages("branch-restrictions?pagelen=100", signal)).filter(
-      (rule) => rule.branch_match_kind === "glob" && globCovers(text(rule.pattern), name),
+    const rules = await api.pages("branch-restrictions?pagelen=100", signal);
+    const certain = (kind: string) =>
+      rules.some(
+        (rule) =>
+          rule.kind === kind &&
+          rule.branch_match_kind === "glob" &&
+          globCovers(text(rule.pattern), name),
+      );
+    const grants = rules.filter(
+      (rule) =>
+        (rule.kind === "push" || rule.kind === "restrict_merges") &&
+        (rule.branch_match_kind !== "glob" || globCovers(text(rule.pattern), name, true)),
     );
-    const of = (kind: string) => matching.filter((rule) => rule.kind === kind);
-    const push = of("push");
+    const listed = (value: unknown) => (value == null ? [] : array(value));
+    const known =
+      certain("push") &&
+      certain("restrict_merges") &&
+      grants.every(
+        (rule) =>
+          listed(rule.groups).length === 0 && listed(rule.pipelines_source_branches).length === 0,
+      );
     return {
-      writers:
-        push.length === 0 || push.some((rule) => array(rule.groups).length > 0)
-          ? undefined
-          : push.flatMap((rule) => array(rule.users).map((user) => bitbucketIdentity(user))),
-      forcePushBlocked: of("force").length > 0,
-      deleteBlocked: of("delete").length > 0,
+      writers: known
+        ? grants.flatMap((rule) => listed(rule.users).map((user) => bitbucketIdentity(user)))
+        : undefined,
+      forcePushBlocked: certain("force"),
+      deleteBlocked: certain("delete"),
     };
   }
   function decodeComment(comment: JsonObject): ForgeComment {
