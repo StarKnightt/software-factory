@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { globCovers } from "../src/bitbucket.ts";
 import {
   createBitbucketClient,
   identityKey,
@@ -162,4 +163,19 @@ it("resolves abbreviated pull request SHAs and refuses an unrelated or missing c
   await expect(client.readChangeState(key)).rejects.toThrow(/prefix/);
   resolved = "";
   await expect(client.readChangeState(key)).rejects.toThrow(/404/);
+});
+
+it("covers a branch with a restriction glob only when Bitbucket certainly applies it", () => {
+  expect(globCovers("factory/run/build", "factory/run/build")).toBe(true);
+  expect(globCovers("factory/**", "factory/run/build")).toBe(true);
+  expect(globCovers("factory/*/build", "factory/run/build")).toBe(true);
+  expect(globCovers("**", "factory/run/build")).toBe(true);
+  // `*` stays within one path segment, so a narrower reading of the rule never counts as a fence.
+  expect(globCovers("factory/*", "factory/run/build")).toBe(false);
+  expect(globCovers("*", "factory/run/build")).toBe(false);
+  expect(globCovers("factory/run", "factory/run/build")).toBe(false);
+  expect(globCovers("", "factory/run/build")).toBe(false);
+  // Regex metacharacters in a pattern are literal.
+  expect(globCovers("factory.run/**", "factoryXrun/build")).toBe(false);
+  expect(globCovers("fix(1)/*", "fix(1)/a")).toBe(true);
 });

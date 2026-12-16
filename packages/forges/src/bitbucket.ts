@@ -8,6 +8,7 @@ import type {
   ForgeReviewEvent,
   ForgeStatus,
   OpenChange,
+  SourceFence,
 } from "./contract.ts";
 import {
   array,
@@ -36,6 +37,20 @@ export function bitbucketIdentity(value: unknown): ForgeIdentity {
     accountUuid,
     login: text(user.nickname ?? user.username ?? user.display_name) || accountUuid,
   };
+}
+/** Whether a branch-restriction glob covers `branch`: `*` within a segment, `**` across them. */
+export function globCovers(pattern: string, branch: string) {
+  if (!pattern) return false;
+  const source = pattern
+    .split("**")
+    .map((part) =>
+      part
+        .split("*")
+        .map((literal) => literal.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+        .join("[^/]*"),
+    )
+    .join(".*");
+  return new RegExp(`^${source}$`).test(branch);
 }
 function html(item: JsonObject) {
   return str(object(object(item.links).html).href);
@@ -164,6 +179,29 @@ export function createBitbucketClient(options: ForgeConnection & { workspaceId: 
       throw Error("Bitbucket destination must support fast-forward");
     const base = await resolveCommit(object(branch.target).hash, signal);
     return { base, head: await readBranch(change.headRef, signal) };
+  }
+  /**
+   * Who may change the source branch, from the repository's branch restrictions. Bitbucket Cloud
+   * cannot pin the merged commit, so a merge is only safe when nobody but the factory can move
+   * the source between the last read and the merge. A restriction counts only when its glob
+   * certainly covers the branch (`*` stays within one path segment, `**` crosses them), and the
+   * same kind combines as a union, so any listed group or other user can write.
+   */
+  async function readSourceFence(ref: string, signal?: AbortSignal): Promise<SourceFence> {
+    const name = str(ref);
+    const matching = (await api.pages("branch-restrictions?pagelen=100", signal)).filter(
+      (rule) => rule.branch_match_kind === "glob" && globCovers(text(rule.pattern), name),
+    );
+    const of = (kind: string) => matching.filter((rule) => rule.kind === kind);
+    const push = of("push");
+    return {
+      writers:
+        push.length === 0 || push.some((rule) => array(rule.groups).length > 0)
+          ? undefined
+          : push.flatMap((rule) => array(rule.users).map((user) => bitbucketIdentity(user))),
+      forcePushBlocked: of("force").length > 0,
+      deleteBlocked: of("delete").length > 0,
+    };
   }
   function decodeComment(comment: JsonObject): ForgeComment {
     const revision = normalizedTime(comment.updated_on ?? comment.created_on);
@@ -327,6 +365,7 @@ export function createBitbucketClient(options: ForgeConnection & { workspaceId: 
     publishStatus,
     readBranch,
     readBranchForMerge,
+    readSourceFence,
     openChange,
     listComments,
     async comment(key: ChangeKey, body: string, signal?: AbortSignal) {
@@ -369,6 +408,7 @@ export function createBitbucketClient(options: ForgeConnection & { workspaceId: 
   } satisfies ForgeClient & {
     readChangeState: typeof readChangeState;
     readBranchForMerge: typeof readBranchForMerge;
+    readSourceFence: typeof readSourceFence;
     readRawChange: typeof rawChange;
     resolveCommit: typeof resolveCommit;
     pollPage: unknown;
